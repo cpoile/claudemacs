@@ -1,6 +1,6 @@
 ;;; claudemacs.el --- AI pair programming with Claude Code -*- lexical-binding: t; -*-
 ;; Author: Christopher Poile <cpoile@gmail.com>
-;; Version: 0.5.3
+;; Version: 0.6.0
 ;; Package-Requires: ((emacs "28.1") (transient "0.4.0"))
 ;; Keywords: claudecode ai emacs llm ai-pair-programming tools
 ;; URL: https://github.com/cpoile/claudemacs
@@ -18,7 +18,7 @@
 
 ;;; Changelog:
 
-;; Unreleased
+;; Version 0.6.0 (2026-12-04)
 ;; - Claude Code completion notifications show a preview of the final reply
 ;;   as soon as the turn finishes.  Claudemacs suppresses duplicate completion
 ;;   alerts in Eat and Ghostel.  New sessions use this by default with Claude
