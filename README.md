@@ -237,6 +237,10 @@ channel. To receive its built-in alerts in Claudemacs, set
 choose `terminal_bell` for a generic alert. Built-in completion alerts follow
 [Claude Code's idle timer](https://code.claude.com/docs/en/hooks#notification).
 
+Claudemacs recognizes Cursor CLI from an executable name such as `cursor-agent`
+or a tool registry key such as `cursor`. For an entry such as
+`(work :program "agent")`, add `:tool cursor` to identify it explicitly.
+
 For Cursor CLI, enable `claudemacs-cursor-notify-with-preview` and add an
 [`afterAgentResponse` hook](https://cursor.com/docs/hooks#afteragentresponse)
 to your Cursor user hooks in `~/.cursor/hooks.json`. The hook requires Python
