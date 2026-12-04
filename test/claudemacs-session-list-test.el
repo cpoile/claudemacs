@@ -1429,9 +1429,20 @@ identity merely because the value is non-nil."
 (ert-deftest claudemacs-session-list-test-codex-windows-extended-cwd-matches ()
   "Codex's //?/ drive spelling matches the ordinary Emacs Windows CWD."
   :tags '(:unit :session-list :provider :paths :windows)
-  (let ((system-type 'windows-nt)
-        (ordinary "C:/Users/Chris/project/")
-        (extended "//?/C:/Users/Chris/project/"))
+  (let* ((ordinary "C:/Users/Chris/project/")
+         (extended "//?/C:/Users/Chris/project/")
+         ;; Treat the fixture paths as absolute with no symlinks on any host.
+         (fixture-handler
+          (lambda (operation path &rest args)
+            (if (memq operation '(expand-file-name file-truename))
+                path
+              (let ((file-name-handler-alist nil))
+                (apply operation path args)))))
+         (file-name-handler-alist
+          (cons (cons (concat "\\`" (regexp-opt (list ordinary extended)) "\\'")
+                      fixture-handler)
+                file-name-handler-alist))
+         (system-type 'windows-nt))
     (should (claudemacs--session-list--same-path-p ordinary extended))
     (should (claudemacs--same-cwd-p ordinary extended))
     (let ((sql (claudemacs--session-list--codex-query-sql
