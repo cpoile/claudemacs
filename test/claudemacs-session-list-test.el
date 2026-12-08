@@ -768,7 +768,7 @@ identity merely because the value is non-nil."
                           'unknown)))))
       (claudemacs-session-list-test--kill-buffers buffer))))
 
-(ert-deftest claudemacs-session-list-test-mutated-live-exact-id-keeps-three-columns ()
+(ert-deftest claudemacs-session-list-test-mutated-live-exact-id-stays-hidden ()
   "An externally mutated exact ID is not added as a displayed column."
   :tags '(:unit :session-list :identity :liveness :presentation :errors)
   (let ((buffer (claudemacs-session-list-test--session-buffer
@@ -787,12 +787,10 @@ identity merely because the value is non-nil."
             (with-temp-buffer
               (claudemacs-session-list-mode)
               (setq-local claudemacs--session-list-rows (list row))
-              (let* ((entry (car (claudemacs--session-list--entries)))
-                     (cells (cadr entry)))
-                (should (= (length cells) 3))
-                (should (string-match-p
-                         "mutated-id"
-                         (substring-no-properties (aref cells 2))))))))
+              (setq tabulated-list-entries (claudemacs--session-list--entries))
+              (tabulated-list-print)
+              (should (string-match-p "mutated-id" (buffer-string)))
+              (should-not (string-match-p "unsafe id" (buffer-string))))))
       (claudemacs-session-list-test--kill-buffers buffer))))
 
 (ert-deftest claudemacs-session-list-test-resume-uses-prompted-project-directory ()
@@ -1538,11 +1536,36 @@ identity merely because the value is non-nil."
       (setq-local claudemacs--session-list-rows (list row))
       (let* ((entry (car (claudemacs--session-list--entries)))
              (cells (cadr entry)))
-        (should (= (length cells) 3))
         (should-not
          (seq-some (lambda (cell)
                      (equal (substring-no-properties cell) "unknown"))
                    (append cells nil)))))))
+
+(ert-deftest claudemacs-session-list-test-refresh-shows-current-terminal-title ()
+  "The live table displays terminal titles and clears them on refresh."
+  :tags '(:unit :session-list :presentation)
+  (let* ((live (claudemacs-session-list-test--session-buffer
+                "*claudemacs:claude:title-test*" "/tmp/title-test"
+                'claude nil 'unknown t))
+         (title "Fix\nsession restore")
+         (claudemacs--terminal-backends
+          `((test :title ,(lambda () title)))))
+    (unwind-protect
+        (cl-letf (((symbol-function 'claudemacs--list-all-sessions)
+                   (lambda () (list live)))
+                  ((symbol-function 'claudemacs--terminal-live-p)
+                   (lambda () t)))
+          (with-temp-buffer
+            (claudemacs-session-list-mode)
+            (claudemacs-session-list-refresh)
+            (goto-char (point-min))
+            (should (search-forward "Fix session restore" nil t))
+            (setq title "")
+            (claudemacs-session-list-refresh)
+            (goto-char (point-min))
+            (should-not (search-forward "Fix session restore" nil t))
+            (should (= (length tabulated-list-entries) 1))))
+      (claudemacs-session-list-test--kill-buffers live))))
 
 (ert-deftest claudemacs-session-list-test-path-help-echo-retains-full-cwd ()
   "A shortened project cell carries the complete path as help-echo."
@@ -1702,7 +1725,7 @@ identity merely because the value is non-nil."
         (with-current-buffer (get-buffer "*Claudemacs Sessions*")
           (should (derived-mode-p 'tabulated-list-mode))
           (should (equal (mapcar #'car (append tabulated-list-format nil))
-                         '("Workspace" "Tool instance" "Project")))
+                         '("Workspace" "Tool instance" "Title" "Project")))
           (should (eq (local-key-binding (kbd "g"))
                       #'claudemacs-session-list-refresh))
           (should (eq (local-key-binding (kbd "RET"))

@@ -37,6 +37,7 @@ local face customizations.")
 (defvar claudemacs-ghostel-query-before-killing)
 (defvar claudemacs-ghostel-bold-color)
 (defvar ghostel-status--osc7501-seen)
+(defvar ghostel-title)
 
 (defvar-local claudemacs--ghostel-rendered-bold-color nil
   "Bold foreground used by the last successful Ghostel redraw.")
@@ -152,6 +153,10 @@ process as the readiness boundary."
   (let ((process (claudemacs--ghostel-process)))
     (and (processp process)
          (process-live-p process))))
+
+(defun claudemacs--ghostel-title ()
+  "Return the title Ghostel displays for the current terminal."
+  (bound-and-true-p ghostel-title))
 
 (defun claudemacs--ghostel-kill ()
   "Stop the current buffer's Ghostel process.
@@ -303,6 +308,7 @@ terminal's window hooks can establish its real dimensions before this redraw."
  :start #'claudemacs--ghostel-start
  :ready-p #'claudemacs--ghostel-ready-p
  :live-p #'claudemacs--ghostel-live-p
+ :title #'claudemacs--ghostel-title
  :kill #'claudemacs--ghostel-kill
  :send-string #'claudemacs--ghostel-send-string
  :paste-string #'claudemacs--ghostel-paste-string

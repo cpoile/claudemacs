@@ -18,6 +18,11 @@
 
 ;;; Changelog:
 
+;; Unreleased
+;; - Show Ghostel terminal titles beside session names in the workspace
+;;   switcher (`C-c C-e s') and in the live session table (`C-c C-e l').
+;;   The README covers title display in Ghostel and setup for each CLI.
+
 ;; Version 0.6.0 (2026-12-04)
 ;; - Claude Code completion notifications show a preview of the final reply
 ;;   as soon as the turn finishes.  Claudemacs suppresses duplicate completion
@@ -1653,15 +1658,18 @@ Returns a list of symbols (tool names)."
 
 (defun claudemacs--format-session-choice (info &optional is-current)
   "Format a session INFO plist as a choice string for selection.
-If IS-CURRENT is non-nil, mark it as the current session.
-Format: 'TOOL(-N):SESSION-ID (current)' or 'TOOL(-N):SESSION-ID'."
+Append the terminal title when available.  If IS-CURRENT is non-nil, mark
+the choice as the current session."
   (let* ((tool (plist-get info :tool))
          (instance (plist-get info :instance))
          (session-id (plist-get info :session-id))
-         (instance-name (claudemacs--format-tool-instance-name tool instance)))
-    (if is-current
-        (format "%s:%s (current)" instance-name session-id)
-      (format "%s:%s" instance-name session-id))))
+         (instance-name (claudemacs--format-tool-instance-name tool instance))
+         (buffer (plist-get info :buffer))
+         (title (and (buffer-live-p buffer)
+                     (claudemacs--terminal-title buffer))))
+    (concat (format "%s:%s" instance-name session-id)
+            (when is-current " (current)")
+            (when title (concat " — " title)))))
 
 (defun claudemacs--find-session-window ()
   "Find a window currently displaying a claudemacs buffer, or nil."
@@ -2545,8 +2553,8 @@ Always creates a new instance (claude, claude-2, etc.)."
 ;;;; Interactive Commands
 ;;;###autoload
 (defun claudemacs-switch-to-session ()
-  "Switch to the most recent session in current workspace.
-Errors if no sessions exist (use Start submenu to create one)."
+  "Switch to a session in the current workspace.
+Offer a picker when several sessions are live, or the Start menu if none are."
   (interactive)
   (claudemacs--switch-to-session))
 

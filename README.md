@@ -19,7 +19,7 @@ https://github.com/user-attachments/assets/a7a8348d-471c-4eec-85aa-946c3ef9d364
 - **Broadcast to all sessions**: Use `C-u` prefix to send actions to all active sessions
 - **Workspace-aware sessions**: Project-based sessions with Doom/Perspective workspace support (see [Sessions](#workspace-and-project-aware-sessions))
 - **Session management**: Switch between sessions, switch to "other" session, kill specific sessions
-- **Session list**: Inspect live workspaces, tool instances, projects, and authoritative session IDs in one table
+- **Session titles**: See the agent's topic in Ghostel, the workspace switcher, and the live session list
 - **System notifications**: OS notifications with sound when awaiting input (see [System Notifications](#system-notifications))
 - **Terminal fixes**: Use `u` to unstick input box and reset buffer issues (see [Tips](#tips-and-tricks))
 - **Session resume**: Resume previous sessions with tool-specific resume flags
@@ -40,11 +40,13 @@ https://github.com/user-attachments/assets/a7a8348d-471c-4eec-85aa-946c3ef9d364
   - [Package Installation](#package-installation)
   - [Setup](#setup)
   - [Terminal Backends](#terminal-backends)
+    - [Session Titles](#session-titles)
   - [System Notifications](#system-notifications)
   - [Fonts](#fonts)
 - [Usage](#usage)
   - [Workspace and Project-aware Sessions](#workspace-and-project-aware-sessions)
   - [Commands](#commands)
+  - [Session list](#session-list)
   - [Customization](#customization)
     - [Tool Registry](#tool-registry)
       - [Which CLI an entry runs (`:tool`)](#which-cli-an-entry-runs-tool)
@@ -199,6 +201,57 @@ Other useful tweaks:
 ;; (And you don't want to lose edits after it modifies and saves the files.)
 (global-auto-revert-mode t)
 ```
+
+#### Session Titles
+
+Ghostel shows the terminal title next to the buffer name in the Emacs mode
+line. Its default format gives the title up to 30 columns. To give the
+title more room, add this to your Emacs configuration:
+
+```elisp
+(with-eval-after-load 'ghostel
+  (setq ghostel-buffer-identification-format "%b (%.60t)"))
+```
+
+`%b` is the buffer name and `%t` is the terminal title. Leave
+`ghostel-buffer-name-function` unset for Claudemacs buffers so session
+switching can find them by their [workspace buffer names](#buffer-naming).
+With a custom mode line, include `mode-line-buffer-identification` to display
+Ghostel's title.
+
+Each CLI controls the title it sends to Ghostel or Ghostty:
+
+- **Claude Code** generates a title from the first prompt in interactive
+  sessions. `/rename <name>` can override it. If titles are disabled, remove
+  `CLAUDE_CODE_DISABLE_TERMINAL_TITLE` from the launch environment.
+  [Claude Code session naming](https://code.claude.com/docs/en/sessions#name-your-sessions)
+- **Codex** generates a title automatically. Recent versions include the
+  thread name in the default terminal title. To show just the thread name,
+  select it in `/title` or add `terminal_title = ["thread-name"]` under the
+  existing `[tui]` table in the profile's `config.toml`.
+  [Codex CLI commands](https://learn.chatgpt.com/docs/developer-commands?surface=cli)
+- **Cursor Agent** can show the generated session name and live status. Run
+  `/status-indicators`, or merge `"display": {"showStatusIndicators": true}`
+  into `~/.cursor/cli-config.json`. Use `/rename <name>` if a session stays
+  labeled `New Agent`.
+  [Cursor terminal titles](https://forum.cursor.com/t/cli-show-idle-working-needs-approval-in-the-terminal-tab-title-like-codex/169352/5)
+- **Antigravity** generates a conversation title. To display it, install `jq`
+  and merge the following into `~/.gemini/antigravity-cli/settings.json`.
+  The CLI uses `jq` from its `PATH` to extract the title from the session data.
+  [Antigravity title settings](https://antigravity.google/docs/cli/title/) · [Session data fields](https://antigravity.google/docs/cli/statusline/)
+
+  ```json
+  {
+    "title": {
+      "enabled": true,
+      "command": "jq -r '.conversation_title // empty'"
+    }
+  }
+  ```
+
+Open the session switcher with `C-c C-e s` when you have several live
+sessions in the workspace. Titles appear after the session names as the CLIs
+provide them. `C-c C-e l` shows a Title column across all workspaces.
 
 ### System Notifications
 
@@ -490,7 +543,7 @@ You could also add them to a project's `.dir-locals.el` and have it customized p
 Claudemacs provides a transient menu accessible via `C-c C-e` (or your own keybinding):
 
 **Core Commands**
-- `s` - Switch to session (or select from multiple)
+- `s` - Switch to session (choose by name and title when several are live)
 - `S` - Start Session submenu (select tool, with switches)
 - `o` - Switch to other session (second most recent)
 - `r` - Resume Session submenu (select tool to resume)
@@ -539,9 +592,14 @@ When `x` or `X` is used from an active Ediff buffer, set `claudemacs-open-new-fr
 
 ### Session list
 
-Run `M-x claudemacs-session-list` (or press `l` in the Claudemacs transient) to view currently live Claudemacs buffers in one table. Each row represents a running terminal-backed session and shows three columns: workspace, tool instance, and project directory. Session IDs remain internal row keys for visiting the live session.
+Use `C-c C-e s` to switch within the current workspace. With several live
+sessions, the picker shows the agent's title alongside each session name
+when the backend provides it.
 
-Press `RET` to visit the selected live session and `g` to refresh the list. Sessions whose terminal process has exited disappear on refresh; this command does not display CLI history or historical rows. If Claudemacs cannot determine a session ID safely, it keeps that row's identity as `unknown` rather than guessing from recency or the project directory. New or forked Codex sessions remain `unknown` internally; explicit Codex resumes retain the selected authoritative ID.
+Use `C-c C-e l` or `M-x claudemacs-session-list` to see all live sessions.
+The table shows their workspaces, tool instances, titles, and project
+directories. Press `RET` to visit a session or `g` to refresh the titles and
+remove rows for exited processes.
 
 
 ### Customization

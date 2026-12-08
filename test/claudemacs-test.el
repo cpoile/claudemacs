@@ -1137,7 +1137,15 @@ The file is automatically cleaned up after BODY executes."
 
     ;; Test non-current session formatting
     (should (string= (claudemacs--format-session-choice session-info nil)
-                     "claude:main"))))
+                     "claude:main"))
+
+    (with-temp-buffer
+      (let ((claudemacs--terminal-backends
+             '((test-title :title (lambda () "Fix session restore")))))
+        (setq-local claudemacs--terminal-backend 'test-title)
+        (should (equal (claudemacs--format-session-choice
+                        (plist-put session-info :buffer (current-buffer)))
+                       "claude:main — Fix session restore"))))))
 
 (ert-deftest claudemacs-test-list-all-sessions ()
   "Test listing all claudemacs sessions across all workspaces."

@@ -20,12 +20,12 @@
 (require 'seq)
 (require 'subr-x)
 (require 'tabulated-list)
+(require 'claudemacs-terminal)
 
 ;; SQLite support is optional.  Emacs 29 and later normally provide it, while
 ;; Emacs 28 users can use the direct sqlite3 fallback below.
 (require 'sqlite nil t)
 
-(declare-function claudemacs--terminal-live-p "claudemacs-terminal")
 (declare-function claudemacs--is-claudemacs-buffer-p "claudemacs")
 (declare-function claudemacs--list-all-sessions "claudemacs")
 (declare-function claudemacs--get-session-info "claudemacs")
@@ -469,6 +469,7 @@ separately so two live buffers remain independently visitable."
                       (plist-get plist :workspace))
           :instance (claudemacs--session-list--string
                      (plist-get plist :instance))
+          :title (claudemacs--session-list--string (plist-get plist :title))
           :cwd cwd
           :updated-at (claudemacs--session-list--time
                        (plist-get plist :updated-at))
@@ -705,6 +706,7 @@ terminal facade is the liveness authority for both Eat and Ghostel."
                         :workspace
                         (claudemacs--session-list--buffer-workspace buffer)
                         :instance instance
+                        :title (claudemacs--terminal-title buffer)
                         :cwd (claudemacs--session-list--buffer-cwd buffer)
                         :state 'live
                         :buffer buffer
@@ -1557,6 +1559,7 @@ buffer name so every displayed live row remains independently visitable."
              (vector
               (claudemacs--session-list--cell workspace)
               (claudemacs--session-list--cell instance)
+              (claudemacs--session-list--cell (plist-get row :title))
               (claudemacs--session-list--cell project cwd)))))
    claudemacs--session-list-rows))
 
@@ -1610,6 +1613,7 @@ refresh and `RET'."
         [
          ("Workspace" 20 t)
          ("Tool instance" 18 t)
+         ("Title" 32 t)
          ("Project" 48 t)])
   (setq tabulated-list-padding 2)
   (setq tabulated-list-sort-key '("Workspace" . t))

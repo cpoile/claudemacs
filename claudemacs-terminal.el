@@ -132,6 +132,22 @@ Record BACKEND and the returned lifecycle process buffer-locally."
   "Return non-nil when the current buffer's terminal process is live."
   (claudemacs--terminal-call :live-p))
 
+(defun claudemacs--terminal-title (&optional buffer)
+  "Return BUFFER's terminal title as plain display text, or nil.
+BUFFER defaults to the current buffer.  A backend without the optional
+`:title' operation has no title."
+  (with-current-buffer (or buffer (current-buffer))
+    (let* ((operations (claudemacs--terminal-backend-operations
+                        claudemacs--terminal-backend))
+           (get-title (plist-get operations :title))
+           (title (and get-title (funcall get-title))))
+      (when (stringp title)
+        (let* ((plain-title (substring-no-properties title))
+               (label (string-trim
+                       (replace-regexp-in-string "[[:space:][:cntrl:]]+" " "
+                                                 plain-title))))
+          (unless (string-empty-p label) label))))))
+
 (defun claudemacs--terminal-kill ()
   "Ask the current buffer's backend to terminate its process."
   (claudemacs--terminal-call :kill))
