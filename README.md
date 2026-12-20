@@ -10,7 +10,7 @@ https://github.com/user-attachments/assets/a7a8348d-471c-4eec-85aa-946c3ef9d364
 
 ## Features
 
-- **Multi-tool support**: Use Claude, Codex, Gemini, or other AI coding tools via configurable tool registry
+- **Multi-tool support**: Use Claude, Codex, Gemini, Rovo CLI, or other AI coding tools via configurable tool registry
 - **Tool profiles**: Run one CLI under several registry entries — separate configs, switches, or accounts — each labeled in the menu (see [Tool Registry](#tool-registry))
 - **Per-tool environment**: Scope environment variables like `CODEX_HOME` to a single entry's sessions
 - **Codex background server**: Connect Codex 0.157.0 sessions to its shared local server while switching models in the start menu (see [Codex 0.157.0 background server](#codex-01570-background-server))
@@ -557,6 +557,7 @@ These open a submenu where you can select which tool to start/resume:
 - `1` - First tool in registry (default: claude)
 - `2` - Second tool (default: codex)
 - `3` - Third tool (default: gemini)
+- `4` - Fourth tool (default: rovo)
 - `RET` - Start/resume default tool
 
 Historical sessions in the resume picker are ordered by most recent use, with
@@ -566,7 +567,13 @@ Switches available in submenus:
 - `-d` - Skip permissions on start (`--dangerously-skip-permissions` or equivalent)
 - `-p` - Prompt for project root directory
 - `-f` - Add custom command-line arguments (prompts for input)
-- `-u` - In the resume submenu, resume a Codex session with a UUID (prompts for the UUID)
+- `-u` - In the resume submenu, resume a Codex or Rovo session with a UUID (prompts for the UUID)
+
+For [Atlassian Rovo CLI](https://community.atlassian.com/forums/discussion/3315222/introducing-rovo-cli-beta),
+install `rovo` on your PATH. Choose Rovo CLI in the start menu to run `rovo` in
+the project directory. The resume menu prompts for a session ID and runs
+`rovo run --restore <ID>`. Claudemacs does not read Rovo history or support
+branching or the `-d` shortcut for Rovo.
 
 **Action Commands** (use `C-u` prefix to send to all sessions)
 - `e` - Fix error at point (using flycheck if available)
@@ -611,7 +618,7 @@ Claudemacs provides several customization variables to tailor the experience to 
 Configure which AI coding tools are available:
 
 ```elisp
-;; Default registry includes Claude, Codex, and Gemini
+;; Default registry includes Claude, Codex, Gemini, and Rovo CLI
 (setq claudemacs-tool-registry
   '((claude :label "Claude" :program "claude" :switches nil
             :model-types (("opus-high" :model "opus" :effort "high")
@@ -619,7 +626,8 @@ Configure which AI coding tools are available:
     (codex :label "Codex" :program "codex" :switches nil
            :model-types (("luna-max" :model "gpt-5.6-luna" :effort "max")
                          ("sol-high" :model "gpt-5.6-sol" :effort "high")))
-    (gemini :label "Gemini" :program "gemini-cli" :switches nil)))
+    (gemini :label "Gemini" :program "gemini-cli" :switches nil)
+    (rovo :label "Rovo CLI" :program "rovo" :switches nil)))
 
 ;; Set the default tool (default: 'claude)
 (setq claudemacs-default-tool 'claude)

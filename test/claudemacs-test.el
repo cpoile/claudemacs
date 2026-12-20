@@ -1440,6 +1440,60 @@ The file is automatically cleaned up after BODY executes."
     ;; Neither says anything: a generic tool, with no CLI-specific behavior.
     (should-not (claudemacs--tool-kind 'mystery))))
 
+(ert-deftest claudemacs-test-rovo-start-and-restore ()
+  "The Rovo preset and profiles launch without another CLI's switches."
+  :tags '(:unit :multi-tool)
+  (should (equal (claudemacs--get-tool-label 'rovo) "Rovo CLI"))
+  (should (equal (plist-get (claudemacs--get-tool-config 'rovo) :program) "rovo"))
+  (should-not (plist-get (claudemacs--get-tool-config 'rovo) :switches))
+  (let ((claudemacs-tool-registry
+         '((work :program "/usr/local/bin/rovo")
+           (personal :tool rovo :program "wrapper")))
+        (id "32b98e90-4010-4754-a482-b3cda1eb024f"))
+    (dolist (tool '(work personal))
+      (should (eq (claudemacs--tool-kind tool) 'rovo))
+      (should-not (claudemacs--get-tool-notification-switches tool))
+      (should (equal (claudemacs--identity-plan-for-start tool nil nil)
+                     '(:provenance unknown)))
+      (let ((args (claudemacs--get-resume-args tool id)))
+        (should (equal args (list "run" "--restore" id)))
+        (should (equal (claudemacs--identity-plan-for-start tool args nil)
+                       (list :provenance 'exact :id id))))
+      (should-not (claudemacs--get-branch-args tool id))
+      (should-error (claudemacs--translate-args-for-tool
+                     tool '("--dangerous-skip-permissions"))
+                    :type 'user-error))))
+
+(ert-deftest claudemacs-test-rovo-requires-explicit-restore-id ()
+  "A missing or invalid restore ID must not open the CLI's picker."
+  :tags '(:unit :multi-tool)
+  (should-error (claudemacs--rovo-resume-command 'rovo '("resume" "two" "words"))
+                :type 'user-error)
+  (dolist (args '(("run" "--restore") ("--restore" "--help")
+                  ("run" "--restore" "one" "--restore" "two")
+                  ("run" "--restore" "two words")))
+    (should-error (claudemacs--identity-plan-for-start 'rovo args nil)
+                  :type 'user-error)))
+
+(ert-deftest claudemacs-test-rovo-resume-menu ()
+  "The manual picker, UUID shortcut and explicit restore reach the same launch."
+  :tags '(:unit :multi-tool)
+  (let ((claudemacs-tool-registry '((rovo :program "rovo")))
+        (id "32b98e90-4010-4754-a482-b3cda1eb024f"))
+    (dolist (option '(nil "resume " "--restore " "run --restore "))
+      (let (observed)
+        (cl-letf (((symbol-function 'transient-args)
+                   (lambda (_) (when option (list (concat option id)))))
+                  ((symbol-function 'claudemacs--project-root)
+                   (lambda () default-directory))
+                  ((symbol-function 'read-string)
+                   (lambda (&rest _) (should-not option) id))
+                  ((symbol-function 'claudemacs--start)
+                   (lambda (_dir tool _instance &rest args)
+                     (setq observed (cons tool args)))))
+          (claudemacs--resume-tool-by-index 0))
+        (should (equal observed (list 'rovo "run" "--restore" id)))))))
+
 (ert-deftest claudemacs-test-tool-family-drives-cli-specific-behavior ()
   "Two keys running Codex get identical Codex-specific handling."
   :tags '(:unit :multi-tool)
