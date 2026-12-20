@@ -267,7 +267,8 @@ E.g, `\'(\"--verbose\" \"--dangerously-skip-permissions\")'"
     (codex :label "Codex" :program "codex" :switches nil
            :model-types (("luna-max" :model "gpt-5.6-luna" :effort "max")
                          ("sol-high" :model "gpt-5.6-sol" :effort "high")))
-    (gemini :label "Gemini" :program "gemini-cli" :switches nil))
+    (gemini :label "Gemini" :program "gemini-cli" :switches nil)
+    (rovo :label "Rovo CLI" :program "rovo" :switches nil))
   "Registry of AI coding tools available for use with claudemacs.
 Each entry is a list of the form (TOOL-NAME PLIST) where PLIST contains:
   :label    - Optional display name shown before the session name in the
@@ -667,7 +668,7 @@ empty or non-string value is treated as no label."
     (when (and (stringp label) (not (string-empty-p label)))
       label)))
 
-(defconst claudemacs--tool-kinds '(claude codex gemini cursor)
+(defconst claudemacs--tool-kinds '(claude codex gemini cursor rovo)
   "CLI families Claudemacs can infer from a program name or registry key.
 An entry's `:tool' may name any family, including one absent from this list;
 the list only drives inference when `:tool' is omitted.")
@@ -1137,6 +1138,7 @@ This token is not a complete launch command; new lifecycle code must use
   (pcase (claudemacs--tool-kind tool)
     ('claude "--resume")
     ('codex "resume")
+    ('rovo "--restore")
     (_ "--resume")))
 
 (defconst claudemacs--safe-session-id-regexp
@@ -1176,6 +1178,7 @@ returns Codex's bare `resume' selector or Claude's interactive resume picker."
   (pcase (claudemacs--tool-kind tool)
     ('claude (list "--resume" session-id))
     ('codex (list "resume" session-id))
+    ('rovo (list "run" "--restore" session-id))
     (_ (list "--resume" session-id))))
 
 (defun claudemacs--get-branch-args (tool &optional source-id destination-id)
@@ -1198,6 +1201,7 @@ must not replace it with a bare picker or `--last' selector."
                          (list "--session-id" destination-id))))
       ('codex (list "fork" source-id))
       ('gemini (list "--resume" source-id))
+      ('rovo nil)
       (_ (list "--resume" source-id)))))
 
 (declare-function claudemacs--session-list-history-rows
@@ -2346,6 +2350,14 @@ An explicit Codex resume remains exact."
                :id (claudemacs--validate-session-id
                     codex-resume-id tool)))
         (t (list :provenance 'unknown))))
+      ('rovo
+       (if-let* ((restore (member "--restore" args)))
+           (progn
+             (when (member "--restore" (cdr restore))
+               (user-error "Specify only one Rovo session ID"))
+             (list :provenance 'exact
+                   :id (claudemacs--validate-session-id (cadr restore) tool)))
+         (list :provenance 'unknown)))
       (_ (list :provenance 'unknown)))))
 
 (defun claudemacs--start (work-dir &optional tool instance-num &rest args)
@@ -2503,6 +2515,8 @@ tool-specific equivalents."
                 "--dangerously-skip-permissions")
                ((claudemacs--tool-kind-p tool 'codex)
                 "--dangerously-bypass-approvals-and-sandbox")
+               ((claudemacs--tool-kind-p tool 'rovo)
+                (user-error "Claudemacs does not support -d for Rovo CLI"))
                (t arg)))  ; Unknown tool, pass through
              ;; All other args pass through unchanged
              (t arg)))
@@ -2629,6 +2643,9 @@ because the installed CLI has no destination-ID option.  A bare `--continue',
     (let* ((tool (plist-get session :tool))
            (tool-kind (plist-get session :tool-kind))
            (session-buffer (plist-get session :buffer))
+           (_branch-check
+            (when (eq tool-kind 'rovo)
+              (user-error "Claudemacs does not support branching Rovo sessions")))
            (_family-check
             (unless (eq tool-kind (claudemacs--tool-kind tool))
               (user-error
@@ -3235,6 +3252,15 @@ INDEX is 0-based."
         (apply #'claudemacs--run-with-args tool prompt-for-dir
                (append expanded-args model-switches))))))
 
+(defun claudemacs--rovo-resume-command (tool args)
+  "Normalize explicit resume menu ARGS for Rovo TOOL, or nil for manual entry.
+The UUID shortcut emits \"resume ID\" and must supply exactly one ID."
+  (pcase args
+    (`("resume" ,id) (claudemacs--get-resume-args tool id))
+    (`("resume" . ,_) (user-error "Expected one Rovo session ID"))
+    (`("--restore" . ,_) (cons "run" args))
+    (`("run" "--restore" . ,_) args)))
+
 (defun claudemacs--resume-tool-by-index (index)
   "Resume the tool at INDEX using an explicit or selected history ID.
 INDEX is 0-based.  An explicit resume command entered through `-f' is passed
@@ -3248,11 +3274,14 @@ case."
              (prompt-for-dir (member "--prompt-project-root" args))
              (filtered-args (remove "--prompt-project-root" args))
              (expanded-args (claudemacs--expand-transient-args filtered-args))
+             (rovo-command (and (claudemacs--tool-kind-p tool 'rovo)
+                                (claudemacs--rovo-resume-command tool expanded-args)))
              (work-dir (if prompt-for-dir
                            (read-directory-name "Project directory: ")
                          (claudemacs--project-root)))
              (explicit-resume-p
-              (claudemacs--explicit-resume-command-p tool filtered-args))
+              (or rovo-command
+                  (claudemacs--explicit-resume-command-p tool filtered-args)))
              (session-id (unless explicit-resume-p
                            (claudemacs--select-history-session-id tool work-dir)))
              (resume-args (unless explicit-resume-p
@@ -3262,7 +3291,7 @@ case."
         ;; ID came from history, recomputing `claudemacs--project-root' here
         ;; could launch the CLI in a different project than the selected ID.
         (apply #'claudemacs--run-with-args tool work-dir
-               (append resume-args expanded-args))))))
+               (or rovo-command (append resume-args expanded-args)))))))
 
 (defun claudemacs--warn-on-duplicate-tool-keys ()
   "Warn once per menu build when `claudemacs-tool-registry' repeats a key.
