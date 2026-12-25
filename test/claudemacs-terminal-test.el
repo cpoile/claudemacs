@@ -800,6 +800,46 @@ loading from leaking into another ERT test."
              (should (equal received '("Final reply"))))
          (claudemacs--ghostel-global-teardown))))))
 
+(ert-deftest claudemacs-terminal-test-ghostel-only-notifies-on-final-status ()
+  "Codex and agy use one root completion, preserving any final reply text."
+  :tags '(:unit :terminal-backend :ghostel)
+  (claudemacs-terminal-test--with-stubbed-adapter
+   'ghostel "claudemacs-terminal-ghostel.el"
+   (dolist (order '(preview-first status-first status-only agy))
+     (with-temp-buffer
+       (setq-local claudemacs--terminal-backend 'ghostel
+                   claudemacs--session-tool-kind
+                   (claudemacs--tool-kind-from-name
+                    (if (eq order 'agy) "agy.exe" "codex"))
+                   ghostel-program-status-functions '(ghostel-status-notify)
+                   ghostel-notification-function nil
+                   ghostel-status--osc7501-seen t)
+       (let (received pending)
+         (claudemacs--ghostel-setup-buffer (lambda () (push 'bell received)))
+         (claudemacs--ghostel-setup-notifications
+          (lambda (text _title) (push text received)))
+         (should-not (memq 'ghostel-status-notify ghostel-program-status-functions))
+         (cl-letf (((symbol-function 'run-at-time)
+                    (lambda (_delay _repeat fn &rest args)
+                      (push (cons fn args) pending))))
+           (funcall ring-bell-function)
+           (dolist (event '(("" working) ("" blocked) ("child" done)))
+             (run-hook-with-args 'ghostel-program-status-functions
+                                 (car event) nil (list :state (cadr event))))
+           (should-not (or received pending))
+           (when (eq order 'preview-first)
+             (claudemacs--ghostel-allow-stop-notification #'ignore "" "Reply"))
+           (should-not received)
+           (let ((done (if (eq order 'agy) '(:state done :msg "Reply")
+                         '(:state done))))
+             (run-hook-with-args 'ghostel-program-status-functions "" nil done)
+             (run-hook-with-args 'ghostel-program-status-functions "" done done))
+           (when (eq order 'status-first)
+             (claudemacs--ghostel-allow-stop-notification #'ignore "Codex" "Reply"))
+           (dolist (call pending) (apply (car call) (cdr call)))
+           (should (equal received (if (eq order 'status-only)
+                                       '("done") '("Reply"))))))))))
+
 ;;; Selection and lifecycle errors
 
 (ert-deftest claudemacs-terminal-test-no-automatic-fallback-for-missing-backend ()

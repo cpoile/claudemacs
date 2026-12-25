@@ -667,7 +667,7 @@ empty or non-string value is treated as no label."
     (when (and (stringp label) (not (string-empty-p label)))
       label)))
 
-(defconst claudemacs--tool-kinds '(claude codex gemini cursor)
+(defconst claudemacs--tool-kinds '(claude codex gemini cursor antigravity)
   "CLI families Claudemacs can infer from a program name or registry key.
 An entry's `:tool' may name any family, including one absent from this list;
 the list only drives inference when `:tool' is omitted.")
@@ -682,6 +682,8 @@ alias such as \"cdx\" is why entries can state `:tool' outright."
   (when (stringp name)
     (let ((base (downcase (file-name-sans-extension
                            (file-name-nondirectory name)))))
+      (when (string-match-p "\\`agy\\(?:[-_.]\\|\\'\\)" base)
+        (setq base "antigravity"))
       (seq-find
        (lambda (kind)
          (let ((kind-name (symbol-name kind)))

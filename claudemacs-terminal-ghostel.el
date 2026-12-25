@@ -37,6 +37,8 @@ local face customizations.")
 (defvar claudemacs-ghostel-query-before-killing)
 (defvar claudemacs-ghostel-bold-color)
 (defvar ghostel-status--osc7501-seen)
+(defvar ghostel-program-status-functions)
+(defvar claudemacs--session-tool-kind)
 (defvar ghostel-title)
 
 (defvar-local claudemacs--ghostel-rendered-bold-color nil
@@ -77,8 +79,53 @@ rescanning the scrollback on every redraw."
           (setq claudemacs--ghostel-rendered-bold-color color))
         rendered))))
 
+(defvar-local claudemacs--ghostel-completion-handler nil
+  "Handler for sessions that use the root OSC 7501 done event for alerts.")
+
+(defvar-local claudemacs--ghostel-preview nil
+  "Time and text of the latest OSC 9 or 777 preview in this buffer.")
+
+(defconst claudemacs--ghostel-preview-window 0.3
+  "Seconds allowed between the final status and its reply preview.")
+
+(defun claudemacs--ghostel-deliver-completion (buffer handler time message)
+  "Deliver the completion at TIME in BUFFER to HANDLER, preferring MESSAGE."
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (when (eq handler claudemacs--ghostel-completion-handler)
+        (let ((preview claudemacs--ghostel-preview))
+          (setq claudemacs--ghostel-preview nil)
+          (funcall handler
+                   (or (and (stringp message) (not (string-blank-p message)) message)
+                       (and preview
+                            (<= (abs (- (car preview) time))
+                                claudemacs--ghostel-preview-window)
+                            (cdr preview))
+                       "done")
+                   nil))))))
+
+(defun claudemacs--ghostel-completion-status (id old new)
+  "Handle changes from OLD to NEW for the root program status ID."
+  (when (and (equal id "") (bound-and-true-p ghostel-status--osc7501-seen))
+    (cond
+     ((eq (plist-get new :state) 'working)
+      (setq claudemacs--ghostel-preview nil))
+     ((and (eq (plist-get new :state) 'done)
+           (not (eq (plist-get old :state) 'done)))
+      ;; Antigravity can include a message in the status.  Codex sends a
+      ;; separate OSC preview, which may arrive just before or after it.
+      (run-at-time claudemacs--ghostel-preview-window nil
+                   #'claudemacs--ghostel-deliver-completion
+                   (current-buffer) claudemacs--ghostel-completion-handler
+                   (float-time) (plist-get new :msg))))))
+
 (defun claudemacs--ghostel-allow-stop-notification (notify title body)
-  "Let the Claude Stop notification reach NOTIFY with TITLE and BODY."
+  "Preserve reply previews while Ghostel prefers status over NOTIFY."
+  (when (and claudemacs--ghostel-completion-handler
+             (bound-and-true-p ghostel-status--osc7501-seen)
+             (stringp body) (not (string-blank-p body)))
+    ;; Save the suppressed message without raising an intermediate alert.
+    (setq claudemacs--ghostel-preview (cons (float-time) body)))
   (if (and (bound-and-true-p ghostel-status--osc7501-seen)
            (eq claudemacs--terminal-backend 'ghostel)
            (equal title claudemacs--claude-stop-notification-title))
@@ -259,14 +306,28 @@ Ghostel routes terminal BEL characters through Emacs's
 (defun claudemacs--ghostel-setup-notifications (handler)
   "Report the OSC 9 / OSC 777 notifications Ghostel parses to HANDLER.
 
-Ghostel already parses these sequences, so the adapter only has to redirect
-its notification hook into Claudemacs instead of letting Ghostel raise its
-own notification."
+For Codex and Antigravity with OSC 7501, notify only on turn completion."
   (when (boundp 'ghostel-notification-function)
+    (when (and (memq (bound-and-true-p claudemacs--session-tool-kind)
+                     '(codex antigravity))
+               (boundp 'ghostel-program-status-functions))
+      ;; Keep Ghostel's mode line, replacing only its desktop alerts.
+      (setq-local claudemacs--ghostel-completion-handler handler
+                  ghostel-program-status-functions
+                  (remq 'ghostel-status-notify ghostel-program-status-functions))
+      (add-hook 'ghostel-program-status-functions
+                #'claudemacs--ghostel-completion-status nil t)
+      ;; Antigravity also rings BEL on requests and completion.
+      (add-function :before-until (local 'ring-bell-function)
+                    #'claudemacs--ghostel-status-active-p))
     (setq-local ghostel-notification-function
                 (lambda (title body)
                   (funcall handler body title)))
     t))
+
+(defun claudemacs--ghostel-status-active-p ()
+  "Return non-nil while Ghostel receives OSC 7501 program status."
+  (bound-and-true-p ghostel-status--osc7501-seen))
 
 (defun claudemacs--ghostel-setup-faces ()
   "Apply the Claudemacs REPL face to the current Ghostel terminal.
