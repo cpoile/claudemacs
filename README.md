@@ -824,8 +824,9 @@ focus. Click **[Images]** in the terminal mode line or use
 size, `g` rereads the file and `q` closes the window.
 
 Each session remembers up to 64 paths from the loaded conversation, including
-history pages as they arrive. Previews read the current file through TRAMP,
-so an overwritten or deleted image may differ from the original. Only PNGs
+history pages as they arrive. Previews read files in the background using
+the same SSH alias as the relay. The gallery keeps recent images in memory
+(up to eight files or 16 MiB). Press `g` to fetch a changed file. Only PNGs
 inside the project up to 8 MiB and 24 megapixels are displayed. Set
 `(setq claudemacs-codex-image-previews nil)` before launching to disable this.
 

@@ -9,7 +9,9 @@
 (require 'claudemacs-terminal)
 
 (declare-function claudemacs--get-current-session-buffer "claudemacs")
+(declare-function claudemacs--windows-tramp-target "claudemacs" (tool))
 (defvar claudemacs--cwd)
+(defvar claudemacs--tool)
 
 (defcustom claudemacs-codex-image-previews t
   "Automatically show project PNGs reported by new Windows Codex relays."
@@ -30,6 +32,8 @@
 (defvar-local claudemacs--images-path nil)
 (defvar-local claudemacs--images-request nil)
 (defvar-local claudemacs--images-process nil)
+(defvar-local claudemacs--images-delay nil)
+(defvar-local claudemacs--images-cache nil)
 (defvar-local claudemacs--images-full nil)
 
 (defvar claudemacs-images-mode-map
@@ -43,17 +47,32 @@
 
 (define-derived-mode claudemacs-images-mode special-mode "Codex PNG"
   "Browse this session's project images, newest first."
+  ;; Otherwise erased image properties keep all previous PNGs alive.
+  (buffer-disable-undo)
   (add-hook 'kill-buffer-hook #'claudemacs--images-cancel nil t)
   (setq-local truncate-lines t))
 
 (defun claudemacs--images-cancel ()
   "Discard any pending preview read."
   (setq claudemacs--images-request nil)
+  (when claudemacs--images-delay
+    (cancel-timer claudemacs--images-delay)
+    (setq claudemacs--images-delay nil))
   (when (and claudemacs--images-process (process-live-p claudemacs--images-process))
     (delete-process claudemacs--images-process))
   (setq claudemacs--images-process nil))
 
-(defun claudemacs--images-render (buffer request bytes)
+(defun claudemacs--images-remember (path bytes)
+  "Keep up to eight recently viewed PNGs and at most 16 MiB per gallery."
+  (let ((space (* 16 1024 1024)))
+    (setq claudemacs--images-cache
+          (cl-loop for pair in (cons (cons path bytes)
+                                    (assoc-delete-all path claudemacs--images-cache))
+                   repeat 8
+                   while (>= (cl-decf space (length (cdr pair))) 0)
+                   collect pair))))
+
+(defun claudemacs--images-render (buffer request bytes &optional failure)
   "Render BYTES only if BUFFER still wants REQUEST."
   (when (and (buffer-live-p buffer)
              (eq request (buffer-local-value 'claudemacs--images-request buffer)))
@@ -63,6 +82,7 @@
         (erase-buffer)
         (condition-case err
             (progn
+              (when failure (user-error "%s" failure))
               (unless (and bytes (<= 24 (length bytes) (* 8 1024 1024))
                            (string-prefix-p "\211PNG\r\n\032\n\000\000\000\015IHDR" bytes)
                            ;; Check dimensions before decoding compressed image data.
@@ -72,6 +92,7 @@
                                                   finally return n))))
                              (<= 1 (* (funcall size 16) (funcall size 20)) 24000000)))
                 (user-error "PNG missing, outside project, invalid, or over 8 MiB / 24 MP"))
+              (claudemacs--images-remember claudemacs--images-path bytes)
               (insert-image
                (apply #'create-image bytes 'png t
                       (when (and win (not claudemacs--images-full))
@@ -92,34 +113,93 @@ case \"$f\" in
   *) exit 1 ;;
 esac")
 
+(defun claudemacs--images-ssh-command (root)
+  "Use the relay's noninteractive SSH alias for a binary read in ROOT."
+  (let* ((tool (buffer-local-value 'claudemacs--tool claudemacs--images-owner))
+         (default-directory root)
+         (host (car (claudemacs--windows-tramp-target tool))))
+    (unless (and (stringp host) (string-match-p "\\`[[:alnum:]_][-[:alnum:]_.]*\\'" host))
+      (user-error "No Windows SSH target for this session"))
+    ;; Keep both paths out of the shell command. MSYS Bash receives them
+    ;; as two data lines on stdin, even for names with spaces or quotes.
+    (list "ssh" "-T" "-o" "BatchMode=yes" "-o" "ConnectTimeout=6" host
+          (concat "IFS= read -r root && IFS= read -r file && cd -- \"$root\" && sh -c '"
+                  claudemacs--images-read-command "' sh \"$file\""))))
+
+(defun claudemacs--images-finish (preview request process)
+  "Release PROCESS and deliver its output only to the current REQUEST."
+  (let ((data (process-buffer process)))
+    (when-let* ((timer (process-get process 'timeout))) (cancel-timer timer))
+    (when (buffer-live-p data)
+      (unwind-protect
+          (claudemacs--images-render
+           preview request
+           (and (zerop (process-exit-status process)) (with-current-buffer data (buffer-string)))
+           (cond ((process-get process 'timed-out) "Image download timed out")
+                 ((= 255 (process-exit-status process)) "SSH connection failed")))
+        (kill-buffer data)))))
+
+(defun claudemacs--images-download (preview request root path)
+  "Start a local SSH process only if PREVIEW still wants REQUEST."
+  (when (and (buffer-live-p preview)
+             (eq request (buffer-local-value 'claudemacs--images-request preview)))
+    (with-current-buffer preview
+      ;; TRAMP process creation can synchronously wait for the remote shell.
+      ;; Keep both process creation and cancellation local.
+      (setq claudemacs--images-delay nil)
+      (let ((default-directory (expand-file-name "~/"))
+            (data (generate-new-buffer " *claudemacs-png*"))
+            stderr
+            (inhibit-read-only t))
+        (with-current-buffer data (set-buffer-multibyte nil))
+        (condition-case err
+            (let ((dir (file-remote-p root 'localname)))
+              (unless (and (stringp dir) (string-prefix-p "/" dir)
+                           (not (string-match-p "[[:cntrl:]]" (concat dir path))))
+                (user-error "Invalid Windows project or image path"))
+              ;; Keep SSH diagnostics out of the binary image stream.
+              (setq stderr (make-pipe-process :name "claudemacs-image-errors"
+                                              :filter #'ignore :noquery t)
+                    claudemacs--images-process
+                    (make-process
+                     :name "claudemacs-png" :buffer data :noquery t
+                     :coding 'binary :connection-type 'pipe :stderr stderr
+                     :command (claudemacs--images-ssh-command root)
+                     :sentinel
+                     (lambda (p _event)
+                       (when (memq (process-status p) '(exit signal failed))
+                         (when (process-live-p stderr) (delete-process stderr))
+                         (claudemacs--images-finish preview request p)))))
+              (process-put claudemacs--images-process 'timeout
+                           (run-at-time 15 nil
+                                        (lambda (p)
+                                          (when (process-live-p p)
+                                            (process-put p 'timed-out t)
+                                            (delete-process p)))
+                                        claudemacs--images-process))
+              (process-send-string claudemacs--images-process
+                                   (encode-coding-string (concat dir "\n" path "\n") 'utf-8-unix)))
+          (error
+           (claudemacs--images-cancel)
+           (when (and stderr (process-live-p stderr)) (delete-process stderr))
+           (when (buffer-live-p data) (kill-buffer data))
+           (erase-buffer)
+           (insert (error-message-string err))))))))
+
 (defun claudemacs--images-fetch (root path)
-  "Read PATH asynchronously from the session's TRAMP ROOT."
+  "Display cached PATH immediately, or coalesce rapid navigation before reading."
   (claudemacs--images-cancel)
-  (let ((default-directory root)
-        (preview (current-buffer))
-        (request (list path))
+  (let ((request (list path))
+        (cached (cdr (assoc path claudemacs--images-cache)))
         (inhibit-read-only t))
     (setq claudemacs--images-path path claudemacs--images-request request)
-    (erase-buffer)
-    (insert "Loading " path "…")
-    (let ((data (generate-new-buffer " *claudemacs-png*")))
-      (with-current-buffer data (set-buffer-multibyte nil))
-      (condition-case err
-          (setq claudemacs--images-process
-                (make-process
-                 :name "claudemacs-png" :buffer data :noquery t :file-handler t
-                 :coding 'binary :connection-type 'pipe
-                 :command (list "sh" "-c" claudemacs--images-read-command "sh" path)
-                 :sentinel
-                 (lambda (process _event)
-                   (when (and (memq (process-status process) '(exit signal failed))
-                              (buffer-live-p data))
-                     (unwind-protect
-                         (claudemacs--images-render
-                          preview request (and (zerop (process-exit-status process))
-                                               (with-current-buffer data (buffer-string))))
-                       (kill-buffer data))))))
-        (error (kill-buffer data) (erase-buffer) (insert (error-message-string err)))))))
+    (if cached
+        (claudemacs--images-render (current-buffer) request cached)
+      (erase-buffer)
+      (insert "Loading " path "…")
+      (setq claudemacs--images-delay
+            (run-at-time 0.075 nil #'claudemacs--images-download
+                         (current-buffer) request root path)))))
 
 (defun claudemacs--images-show (session index &optional select)
   "Display image INDEX for SESSION, selecting the window only on explicit SELECT."
@@ -137,9 +217,10 @@ esac")
            (count (length claudemacs--images-paths))
            (index (mod index count))
            (path (nth index claudemacs--images-paths))
-           (window (display-buffer-in-side-window
-                    claudemacs--images-buffer
-                    '((side . right) (slot . 1) (window-width . 0.36)))))
+           (window (or (get-buffer-window claudemacs--images-buffer)
+                       (display-buffer-in-side-window
+                        claudemacs--images-buffer
+                        '((side . right) (slot . 1) (window-width . 0.36))))))
       (when (window-live-p window)
         (when select (select-window window))
         (with-current-buffer (window-buffer window)
@@ -170,13 +251,15 @@ esac")
 (defun claudemacs-images-refresh ()
   "Read the displayed image again."
   (interactive)
+  (setq claudemacs--images-cache
+        (assoc-delete-all claudemacs--images-path claudemacs--images-cache))
   (claudemacs-images-next 0))
 
 (defun claudemacs-images-toggle-size ()
   "Toggle between fit and natural size."
   (interactive)
   (setq claudemacs--images-full (not claudemacs--images-full))
-  (claudemacs-images-refresh))
+  (claudemacs-images-next 0))
 
 (defun claudemacs--images-click (event)
   "Open the gallery for the terminal clicked in EVENT."
@@ -203,6 +286,10 @@ esac")
                                   (string-suffix-p ".png" path t))) paths))
       (error "Invalid Codex image list"))
     (unless (equal revision claudemacs--images-revision)
+      (when (buffer-live-p claudemacs--images-buffer)
+        (with-current-buffer claudemacs--images-buffer
+          (claudemacs--images-cancel)
+          (setq claudemacs--images-cache nil)))
       (setq claudemacs--images-pending (and paths t)
             claudemacs--images-revision revision))
     (setq claudemacs--images-paths paths
