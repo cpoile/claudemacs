@@ -3,6 +3,51 @@
 (require 'ert)
 (require 'cl-lib)
 (require 'claudemacs)
+(require 'claudemacs-images)
+
+(ert-deftest claudemacs-images-lazy-loading ()
+  "A fresh Emacs can use Claudemacs without loading the gallery."
+  (with-temp-buffer
+    (let ((status
+           (call-process
+            (expand-file-name invocation-name invocation-directory) nil '(t t) nil
+            "-Q" "--batch" "-L" (file-name-directory (locate-library "claudemacs"))
+            "-l" "claudemacs" "--eval"
+            (prin1-to-string
+             '(progn
+                (cl-assert (commandp 'claudemacs-images))
+                (cl-assert (not (claudemacs--images-available-p)))
+                (cl-assert (not (featurep 'claudemacs-images)))
+                (cl-letf (((symbol-function 'display-graphic-p) (lambda (&rest _) t))
+                          ((symbol-function 'image-type-available-p) (lambda (_) t)))
+                  (let ((dir (claudemacs--prepare-images)))
+                    (unwind-protect
+                        (cl-assert (and dir (featurep 'claudemacs-images)))
+                      (when dir (delete-directory dir))))))))))
+      (unless (equal status 0) (ert-fail (buffer-string))))))
+
+(ert-deftest claudemacs-images-context-menu ()
+  "Only a session with a gallery should offer the uppercase I action."
+  (let* ((entry (transient-get-suffix 'claudemacs-transient-menu "I"))
+         (predicate (plist-get (cdr entry) :if)))
+    (should (eq (plist-get (cdr entry) :command) 'claudemacs-images))
+    (should (eq predicate 'claudemacs--images-available-p))
+    (with-temp-buffer
+      (let ((session (current-buffer)))
+        (cl-letf (((symbol-function 'claudemacs--get-current-session-buffer)
+                   (lambda () session))
+                  ((symbol-function 'display-graphic-p) (lambda (&rest _) t)))
+          (should-not (funcall predicate))
+          (setq claudemacs--images-paths '("one.png"))
+          (should (eq session (funcall predicate)))
+          (cl-letf (((symbol-function 'claudemacs--get-current-session-buffer)
+                     (lambda () (error "Project unavailable"))))
+            (should-not (funcall predicate)))
+          (cl-letf (((symbol-function 'display-graphic-p) #'ignore))
+            (should-not (funcall predicate)))
+          (with-temp-buffer
+            (setq claudemacs--images-owner session)
+            (should (eq session (funcall predicate)))))))))
 
 (ert-deftest claudemacs-images-live-and-replay ()
   (save-window-excursion

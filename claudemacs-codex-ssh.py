@@ -6,15 +6,25 @@ import os
 from pathlib import PureWindowsPath
 import re
 import shlex
+import shutil
 import signal
 import socket
 import sys
 import tempfile
 from urllib.parse import unquote
 
-from websockets.asyncio.client import connect
-from websockets.asyncio.server import unix_serve
-from websockets.exceptions import ConnectionClosed
+if os.name != "posix" or sys.version_info < (3, 9):
+    sys.exit("The local client needs Python 3.9+ on a Unix system with Unix sockets.")
+
+try:
+    import websockets
+    if int(websockets.__version__.split(".")[0]) < 15:
+        raise ImportError
+    from websockets.asyncio.client import connect
+    from websockets.asyncio.server import unix_serve
+    from websockets.exceptions import ConnectionClosed
+except ImportError:
+    sys.exit(f"Install websockets>=15 for {sys.executable}.")
 
 
 class SkillPaths:
@@ -105,8 +115,8 @@ class ImageFeed:
                 yield name.replace(r"\(", "(").replace(r"\)", ")")
 
     def update(self, items, *, reset=False, older=False):
-        found = [path for item in items for name in self.names(item)
-                 if (path := self.relative(name))]
+        names = (name for item in items for name in self.names(item))
+        found = list(filter(None, map(self.relative, names)))
         if not found and not reset:
             return
         previous = [] if reset else self.paths
@@ -250,6 +260,12 @@ async def run(host, home, directory, program, *args):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["--check"]:
+        for program in ["ssh", *sys.argv[2:]]:
+            if not shutil.which(program):
+                sys.exit(f"Cannot find {program} on the local session PATH.")
+        sys.exit(0)
+
     def stop_session(_signum, _frame):
         raise KeyboardInterrupt
 

@@ -1673,11 +1673,49 @@ The file is automatically cleaned up after BODY executes."
             (should-not (getenv "CLAUDEMACS_TEST_ENV"))
           (when (buffer-live-p buffer) (kill-buffer buffer)))))))
 
+(ert-deftest claudemacs-test-preview-dependencies-optional ()
+  "A disabled, text-only or incomplete preview setup never blocks Codex."
+  (let ((claudemacs-codex-image-previews t))
+    (cl-letf (((symbol-function 'display-graphic-p) #'ignore))
+      (should-not (claudemacs--prepare-images)))
+    (cl-letf (((symbol-function 'display-graphic-p) (lambda (&rest _) t))
+              ((symbol-function 'image-type-available-p) #'ignore))
+      (should-not (claudemacs--prepare-images)))
+    (cl-letf (((symbol-function 'display-graphic-p) (lambda (&rest _) t))
+              ((symbol-function 'image-type-available-p) (lambda (_) t))
+              ((symbol-function 'make-temp-file) (lambda (&rest _) (error "No temp space"))))
+      (should-not (claudemacs--prepare-images)))
+    (let ((claudemacs-codex-image-previews nil))
+      (cl-letf (((symbol-function 'display-graphic-p)
+                 (lambda (&rest _) (ert-fail "Checked disabled gallery"))))
+        (should-not (claudemacs--prepare-images))))))
+
+(ert-deftest claudemacs-test-windows-relay-preflight ()
+  "Check dependencies locally and surface a missing helper or Python module."
+  (let ((default-directory "/ssh:files:/d/project/"))
+    (let ((claudemacs--codex-ssh-helper "/missing/claudemacs-codex-ssh.py"))
+      (should-error (claudemacs--windows-relay-program "codex") :type 'user-error))
+    (cl-letf (((symbol-function 'executable-find) #'ignore))
+      (should-error (claudemacs--windows-relay-program "codex") :type 'user-error))
+    (cl-letf (((symbol-function 'executable-find) #'identity)
+              ((symbol-function 'call-process)
+               (lambda (program _in _destination _display &rest args)
+                 (should-not (file-remote-p default-directory))
+                 (should (equal program "python3"))
+                 (should (equal args (list claudemacs--codex-ssh-helper "--check" "codex")))
+                 (insert "Install websockets>=15")
+                 1)))
+      (should (string-match-p "websockets>=15"
+                              (error-message-string
+                               (should-error (claudemacs--windows-relay-program "codex")
+                                             :type 'user-error)))))))
+
 (ert-deftest claudemacs-test-windows-tramp-launch ()
   "Start a local relay process and keep the Windows directory in the buffer."
   :tags '(:unit :multi-tool)
   (let ((claudemacs-tool-registry
          '((codex :program "codex" :switches ("--remote" "unix://")
+                  :env ("PATH=/profile/bin")
                   :model "local")))
         (claudemacs-codex-windows-tramp
          '(("/ssh:files:" "terminal" (codex :home "C:/Users/A/.codex-work"
@@ -1697,7 +1735,12 @@ The file is automatically cleaned up after BODY executes."
       (should (equal "remote" (plist-get (claudemacs--get-tool-config 'codex) :model)))
       (should-not (claudemacs--windows-tramp-target 'claude)))
     (cl-letf (((symbol-function 'executable-find) (lambda (&rest _) "/usr/bin/ssh"))
+              ((symbol-function 'claudemacs--windows-relay-program)
+               (lambda (_)
+                 (should (equal (getenv "PATH") "/profile/bin"))
+                 "/local/python3"))
               ((symbol-function 'display-graphic-p) (lambda (&rest _) t))
+              ((symbol-function 'image-type-available-p) (lambda (_) t))
               ((symbol-function 'claudemacs--get-buffer-name-for-instance)
                (lambda (&rest _) (generate-new-buffer-name " *windows-tramp-test*")))
               ((symbol-function 'claudemacs--ensure-codex-local-daemon)
@@ -1709,13 +1752,14 @@ The file is automatically cleaned up after BODY executes."
               ((symbol-function 'claudemacs--terminal-start)
                (lambda (_buffer _backend program switches)
                  (should-not (file-remote-p default-directory))
+                 (should (equal (getenv "PATH") "/profile/bin"))
                  (setq images (getenv "CLAUDEMACS_CODEX_IMAGES")
                        launch (cons program switches)))))
       (let ((buf (claudemacs--start dir 'codex 1 "resume" "session-123")))
         (unwind-protect
             (progn
               (should (equal launch
-                             (list "python3" claudemacs--codex-ssh-helper
+                             (list "/local/python3" claudemacs--codex-ssh-helper
                                    "terminal" "C:/Users/A/.codex-work"
                                    "/d/My project's $dir/" "codex"
                                    "resume" "session-123")))

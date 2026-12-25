@@ -13,10 +13,6 @@
 (defvar claudemacs--cwd)
 (defvar claudemacs--tool)
 
-(defcustom claudemacs-codex-image-previews t
-  "Automatically show project PNGs reported by new Windows Codex relays."
-  :type 'boolean :group 'claudemacs)
-
 ;; The relay writes one atomic, bounded snapshot in a private local directory.
 ;; No transcript, terminal escape sequences or remote shell output are parsed here.
 (defvar-local claudemacs--images-dir nil)
@@ -136,6 +132,7 @@ esac")
            preview request
            (and (zerop (process-exit-status process)) (with-current-buffer data (buffer-string)))
            (cond ((process-get process 'timed-out) "Image download timed out")
+                 ((= 127 (process-exit-status process)) "Check sh, realpath and head on the Windows SSH host")
                  ((= 255 (process-exit-status process)) "SSH connection failed")))
         (kill-buffer data)))))
 
@@ -229,12 +226,12 @@ esac")
                       '(:eval (replace-regexp-in-string "%" "%%" claudemacs--images-path))))
           (claudemacs--images-fetch root path))))))
 
-(defun claudemacs-images ()
-  "Open the latest Codex image for this session."
-  (interactive)
+(defun claudemacs--images-session ()
+  "Return the relevant session only when it has images to browse."
   (let ((session (or claudemacs--images-owner (claudemacs--get-current-session-buffer))))
-    (unless (buffer-live-p session) (user-error "No Claudemacs session"))
-    (claudemacs--images-show session 0 t)))
+    (and (buffer-live-p session)
+         (buffer-local-value 'claudemacs--images-paths session)
+         session)))
 
 (defun claudemacs-images-next (&optional delta)
   "Move DELTA places through this session's images."
@@ -327,7 +324,11 @@ esac")
                   (claudemacs--images-accept
                    (with-temp-buffer
                      (insert-file-contents claimed)
-                     (json-parse-buffer :object-type 'alist :array-type 'list)))
+                     (if (fboundp 'json-parse-buffer)
+                         (json-parse-buffer :object-type 'alist :array-type 'list)
+                       (let ((json-object-type 'alist) (json-array-type 'list)
+                             (json-key-type 'symbol))
+                         (json-read)))))
                 (delete-file claimed)))))
         (when (and claudemacs--images-pending (display-graphic-p)
                    (not (active-minibuffer-window)) (get-buffer-window session))

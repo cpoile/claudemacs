@@ -1,12 +1,42 @@
 """Protocol tests for the Windows skills adapter. Run with Python unittest."""
 
 import json
+import os
 from pathlib import Path
 import runpy
+import subprocess
+import sys
 import tempfile
 import unittest
 
-relay = runpy.run_path(str(Path(__file__).resolve().parents[1] / "claudemacs-codex-ssh.py"))
+helper = Path(__file__).resolve().parents[1] / "claudemacs-codex-ssh.py"
+relay = runpy.run_path(str(helper))
+
+
+class PreflightTests(unittest.TestCase):
+    def test_check_uses_session_path_without_launching_programs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            def check():
+                return subprocess.run([sys.executable, helper, "--check", "codex"],
+                                      env=dict(os.environ, PATH=directory),
+                                      capture_output=True, text=True, timeout=5)
+
+            for name in ("ssh", "codex"):
+                result = check()
+                self.assertNotEqual(0, result.returncode)
+                self.assertIn(f"Cannot find {name}", result.stderr)
+                stub = Path(directory) / name
+                stub.write_text("#!/bin/sh\nexit 1\n")
+                stub.chmod(0o700)
+            result = check()
+            self.assertEqual(0, result.returncode, result.stderr)
+
+    def test_missing_dependency(self):
+        result = subprocess.run([sys.executable, "-I", "-S", helper, "--check"],
+                                capture_output=True, text=True, timeout=5)
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("websockets>=15", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
 
 
 class Messages:

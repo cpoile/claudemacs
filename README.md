@@ -86,7 +86,8 @@ Add to your `packages.el`:
 
 ```elisp
 (package! claudemacs
-  :recipe (:host github :repo "cpoile/claudemacs"))
+  :recipe (:host github :repo "cpoile/claudemacs"
+           :files (:defaults "*.py" "*.ps1")))
 ```
 
 Then in your `config.el`:
@@ -113,7 +114,8 @@ Then in your `config.el`:
 
 ```elisp
 (straight-use-package
- '(claudemacs :type git :host github :repo "cpoile/claudemacs"))
+ '(claudemacs :type git :host github :repo "cpoile/claudemacs"
+              :files (:defaults "*.py" "*.ps1")))
 ```
 
 #### Manual Installation
@@ -781,6 +783,13 @@ server setup is opt-in.
 
 #### Windows Codex over SSH from a TRAMP project
 
+The client runs on macOS or Linux. Install the Codex CLI, OpenSSH and
+Python 3.9+ with `websockets>=15` in the environment Emacs uses. The relay
+uses a local Unix socket. To check the local dependencies, run
+`python3 claudemacs-codex-ssh.py --check codex` in the package directory.
+If upgrading an existing Straight or Doom install, update the recipe above
+and rebuild the package so the Python helper is included.
+
 Use a dedicated SSH alias for TRAMP's MSYS2 shell and a regular alias for
 the daemon on the same machine. The regular alias needs key-based login,
 MSYS2 Bash as the Windows OpenSSH default shell, and `codex.exe` on PATH.
@@ -803,7 +812,6 @@ Map the exact TRAMP prefix and tool key in the client Emacs:
 From `/ssh:files:/d/src/project/`, launch Codex as usual. The local TUI
 uses a temporary private Unix socket. The included Python 3 helper forwards
 each connection over SSH to `codex.exe app-server proxy` on Windows.
-The client Emacs must find `python3` with `websockets>=15` installed.
 The helper represents Windows skill and icon paths as absolute client paths
 to work around [Codex #61085](https://github.com/openai/codex/issues/61085).
 It restores the original Windows path on skill selection or configuration
@@ -816,7 +824,9 @@ entry to reflect the profiles installed on Windows. Unmapped tools and
 directories keep their normal launch behavior. The built-in history browser
 still uses local storage. Use the Windows TUI's `/resume` for remote history.
 
-In graphical Emacs, the Windows relay opens a side window for project PNGs
+Previews need graphical Emacs with PNG support and the MSYS2 commands
+`sh`, `realpath` and `head` on the Windows host. The relay works without
+previews. When available, the gallery opens a side window for project PNGs
 from image tools and Markdown images in Codex replies. The terminal keeps
 focus. Click **[Images]** in the terminal mode line or use
 `M-x claudemacs-images` to reopen it. From the Claudemacs menu, press

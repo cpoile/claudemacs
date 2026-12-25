@@ -198,8 +198,6 @@
   "AI pair programming with Claude Code."
   :group 'tools)
 
-(require 'claudemacs-images)
-
 (defcustom claudemacs-program "claude"
   "The name or path of the claude-code program."
   :type 'string
@@ -320,6 +318,11 @@ without TRAMP's RemoteCommand.  Per-tool :model, :effort and :model-types
 override the local model menu.  See the README for an example."
   :type '(repeat (list string string (repeat :inline t sexp)))
   :group 'claudemacs)
+
+(defcustom claudemacs-codex-image-previews t
+  "Automatically show project PNGs reported by new Windows Codex relays.
+This requires a graphical Emacs frame with PNG support."
+  :type 'boolean :group 'claudemacs)
 
 (defcustom claudemacs-show-model-in-menu 't
   "Whether to show model information in the start-session menu.
@@ -2301,6 +2304,49 @@ Claudemacs is opening."
                     (file-name-directory (or load-file-name buffer-file-name)))
   "Local relay for Codex app-server proxy over SSH.")
 
+(defun claudemacs--windows-relay-program (tool-program)
+  "Check local prerequisites for the Windows relay and TOOL-PROGRAM.
+Do this before creating a terminal.  Never fall back to local Codex."
+  (let ((default-directory (expand-file-name "~/")))
+    (unless (file-readable-p claudemacs--codex-ssh-helper)
+      (user-error "Missing claudemacs-codex-ssh.py. Reinstall with the helper files from the README"))
+    ;; Emacs starts Python, but Python finds SSH and Codex on the profile's PATH.
+    (let ((python (or (executable-find "python3")
+                      (user-error "Windows Codex requires python3 in Emacs's local exec-path"))))
+      (with-temp-buffer
+        (unless (equal 0 (call-process python nil '(t t) nil
+                                       claudemacs--codex-ssh-helper "--check" tool-program))
+          (user-error "Cannot run Windows Codex relay. %s" (string-trim (buffer-string)))))
+      python)))
+
+(declare-function claudemacs--images-start "claudemacs-images" (directory))
+(declare-function claudemacs--images-session "claudemacs-images" ())
+(declare-function claudemacs--images-show "claudemacs-images" (session index &optional select))
+
+(defun claudemacs--prepare-images ()
+  "Return a private preview directory, or nil when previews are unavailable."
+  (when (and claudemacs-codex-image-previews (display-graphic-p))
+    (condition-case err
+        (progn
+          (unless (and (fboundp 'image-type-available-p) (image-type-available-p 'png))
+            (error "Emacs has no PNG support"))
+          (require 'claudemacs-images)
+          (make-temp-file "claudemacs-images-" t))
+      (error (message "Codex previews disabled. %s" (error-message-string err)) nil))))
+
+(defun claudemacs--images-available-p ()
+  "Return the current session when the image gallery is usable."
+  (and (featurep 'claudemacs-images) (display-graphic-p)
+       (ignore-errors (claudemacs--images-session))))
+
+;;;###autoload
+(defun claudemacs-images ()
+  "Open the latest Codex image for this session."
+  (interactive)
+  (let ((session (claudemacs--images-available-p)))
+    (unless session (user-error "No Codex image previews available in this session"))
+    (claudemacs--images-show session 0 t)))
+
 (defun claudemacs--windows-codex-args (target work-dir program switches)
   "Build relay arguments for TARGET in WORK-DIR.
 PROGRAM and SWITCHES run on the client.  The relay supplies the socket
@@ -2450,19 +2496,19 @@ The tool configuration is looked up in `claudemacs-tool-registry'."
             (user-error "Buffer name `%s' is already owned by tool `%s'"
                         buffer-name
                         (buffer-local-value 'claudemacs--tool existing-buffer))))
-         (buffer (get-buffer-create buffer-name))
-         ;; Capture buffer-local and tool-specific values before switching buffers
          (tool-program (or (plist-get tool-config :program) claudemacs-program))
-         (program (if windows-target "python3" tool-program))
+         (process-environment
+          (append tool-env claudemacs-process-environment process-environment))
+         (program (if windows-target (claudemacs--windows-relay-program tool-program)
+                    tool-program))
+         (buffer (get-buffer-create buffer-name))
          (program-switches
           (append (claudemacs--get-tool-notification-switches tool-name)
                   claudemacs-program-switches
                   (plist-get tool-config :switches)))
          (use-shell-env (and (not windows-target) claudemacs-use-shell-env))
          (image-directory nil)
-         (cursor-preview-directory nil)
-         (process-environment
-          (append tool-env claudemacs-process-environment process-environment)))
+         (cursor-preview-directory nil))
     (claudemacs--configure-terminal-process-environment
      tool-name terminal-backend)
     ;; Verify program exists before attempting to start
@@ -2496,8 +2542,8 @@ The tool configuration is looked up in `claudemacs-tool-registry'."
                        (claudemacs--codex-local-daemon-requested-p
                         tool-name switches))
               (claudemacs--ensure-codex-local-daemon program use-shell-env))
-            (when (and windows-target claudemacs-codex-image-previews (display-graphic-p))
-              (setq image-directory (make-temp-file "claudemacs-images-" t))
+            (when windows-target
+              (setq image-directory (claudemacs--prepare-images))
               (setenv "CLAUDEMACS_CODEX_IMAGES" image-directory))
             (when (and claudemacs-notify-on-await
                        claudemacs-cursor-notify-with-preview
@@ -2535,7 +2581,11 @@ The tool configuration is looked up in `claudemacs-tool-registry'."
               (when cursor-preview-directory
                 (claudemacs--cursor-start-previews cursor-preview-directory))
               (when image-directory
-                (claudemacs--images-start image-directory))
+                (condition-case err
+                    (claudemacs--images-start image-directory)
+                  (error
+                   (ignore-errors (delete-directory image-directory t))
+                   (message "Codex previews disabled. %s" (error-message-string err)))))
               ;; A reused buffer can still hold the identity of an older
               ;; process.  Reset it before establishing this process's
               ;; identity; ordinary library reloads never call this path and
@@ -3443,7 +3493,7 @@ Returns a list of parsed transient suffix objects."
     ("k" "Kill Session..." claudemacs-kill-specific-session)
     ("b" "Branch Current Session" claudemacs-branch-session)
     ("l" "List Live Sessions" claudemacs-session-list)
-    ("I" "Codex Images" claudemacs-images)
+    ("I" "Codex Images" claudemacs-images :if claudemacs--images-available-p)
     ("t" "Toggle Buffer" claudemacs-toggle-buffer)]
    ["Actions (Use C-u to send to all sessions)"
     ("e" "Fix Error at Point" claudemacs-fix-error-at-point)
