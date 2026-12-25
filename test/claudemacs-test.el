@@ -1673,6 +1673,65 @@ The file is automatically cleaned up after BODY executes."
             (should-not (getenv "CLAUDEMACS_TEST_ENV"))
           (when (buffer-live-p buffer) (kill-buffer buffer)))))))
 
+(ert-deftest claudemacs-test-windows-tramp-launch ()
+  "Start a local relay process and keep the Windows directory in the buffer."
+  :tags '(:unit :multi-tool)
+  (let ((claudemacs-tool-registry
+         '((codex :program "codex" :switches ("--remote" "unix://")
+                  :model "local")))
+        (claudemacs-codex-windows-tramp
+         '(("/ssh:files:" "terminal" (codex :home "C:/Users/A/.codex-work"
+                                           :model "remote"))))
+        (claudemacs-codex-notification-switches nil)
+        (claudemacs-program-switches nil)
+        (claudemacs-use-shell-env t)
+        (claudemacs-switch-to-buffer-on-create nil)
+        (dir "/ssh:files:/d/My project's $dir/")
+        launch)
+    (should (equal "local" (plist-get (claudemacs--get-tool-config 'codex) :model)))
+    (let ((default-directory "/ssh:other:/d/foo/"))
+      (should-not (claudemacs--windows-tramp-target 'codex)))
+    (let ((default-directory dir))
+      (should (equal "remote" (plist-get (claudemacs--get-tool-config 'codex) :model)))
+      (should-not (claudemacs--windows-tramp-target 'claude)))
+    (cl-letf (((symbol-function 'executable-find) (lambda (&rest _) "/usr/bin/ssh"))
+              ((symbol-function 'claudemacs--get-buffer-name-for-instance)
+               (lambda (&rest _) (generate-new-buffer-name " *windows-tramp-test*")))
+              ((symbol-function 'claudemacs--ensure-codex-local-daemon)
+               (lambda (&rest _) (ert-fail "Started local daemon")))
+              ((symbol-function 'claudemacs--terminal-ensure-backend) #'ignore)
+              ((symbol-function 'claudemacs--terminal-post-display) #'ignore)
+              ((symbol-function 'display-buffer) #'ignore)
+              ((symbol-function 'run-with-timer) #'ignore)
+              ((symbol-function 'claudemacs--terminal-start)
+               (lambda (_buffer _backend program switches)
+                 (should-not (file-remote-p default-directory))
+                 (setq launch (cons program switches)))))
+      (let ((buf (claudemacs--start dir 'codex 1 "resume" "session-123")))
+        (unwind-protect
+            (progn
+              (should (equal launch
+                             (list "python3" claudemacs--codex-ssh-helper
+                                   "terminal" "C:/Users/A/.codex-work"
+                                   "/d/My project's $dir/" "codex"
+                                   "resume" "session-123")))
+              (should (equal dir (buffer-local-value 'default-directory buf)))
+              (should (equal dir (buffer-local-value 'claudemacs--cwd buf))))
+          (kill-buffer buf))))))
+
+(ert-deftest claudemacs-test-windows-tramp-quoting-and-endpoints ()
+  "Keep arguments literal and never fall back to a local endpoint."
+  :tags '(:unit :multi-tool)
+  (let ((target '("shell" :home "C:/Users/A/.codex"))
+        (dir "/ssh:files:/c/work/"))
+    (should (equal (last (claudemacs--windows-codex-args
+                          target dir "codex" '("--profile" "a\"b\\c")) 2)
+                   '("--profile" "a\"b\\c")))
+    (dolist (args '(("--remote" "ws://example") ("-C" "/tmp") ("--no-daemon")))
+      (should-error (claudemacs--windows-codex-args target dir "codex" args) :type 'user-error))
+    (should-error (claudemacs--windows-codex-args '("-V" :home "C:/foo") dir "codex" nil)
+                  :type 'user-error)))
+
 (ert-deftest claudemacs-test-codex-remote-profile-uses-own-daemon-and-project ()
   "A remote Codex profile starts its own server and opens the requested root."
   :tags '(:unit :multi-tool)
