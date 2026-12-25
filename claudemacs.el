@@ -309,6 +309,16 @@ Example, with two Codex profiles under distinct keys:
                 :value-type (plist :key-type symbol :value-type sexp))
   :group 'claudemacs)
 
+(defcustom claudemacs-codex-windows-tramp nil
+  "Windows Codex daemons for explicitly configured TRAMP connections.
+Each entry is (REMOTE-PREFIX SSH-HOST (TOOL :home WINDOWS-PATH ...) ...).
+REMOTE-PREFIX is an exact TRAMP prefix, including the trailing colon.
+SSH-HOST is a normal SSH alias for that same Windows MSYS2 host,
+without TRAMP's RemoteCommand.  Per-tool :model, :effort and :model-types
+override the local model menu.  See the README for an example."
+  :type '(repeat (list string string (repeat :inline t sexp)))
+  :group 'claudemacs)
+
 (defcustom claudemacs-show-model-in-menu 't
   "Whether to show model information in the start-session menu.
 When non-nil, each tool in `claudemacs-start-menu' shows the model it will
@@ -654,10 +664,19 @@ Always return an expanded path, even when a project finder abbreviates HOME."
                 loc)))
     (expand-file-name root)))
 
+(defun claudemacs--windows-tramp-target (tool)
+  "Return (SSH-HOST . SETTINGS) for TOOL in a configured Windows project."
+  (when-let* ((targets claudemacs-codex-windows-tramp)
+              (prefix (file-remote-p default-directory))
+              (entry (assoc prefix targets))
+              (settings (assq tool (cddr entry))))
+    (cons (cadr entry) (cdr settings))))
+
 (defun claudemacs--get-tool-config (tool)
   "Get the configuration plist for TOOL from `claudemacs-tool-registry'.
 Returns nil if the tool is not found in the registry."
-  (cdr (assq tool claudemacs-tool-registry)))
+  (when-let* ((config (cdr (assq tool claudemacs-tool-registry))))
+    (append (cdr (claudemacs--windows-tramp-target tool)) config)))
 
 (defun claudemacs--get-tool-label (tool)
   "Return the display label for TOOL, or nil when none is configured.
@@ -2273,6 +2292,38 @@ Claudemacs is opening."
               (list "--cd" (directory-file-name (expand-file-name work-dir))))
     switches))
 
+(defconst claudemacs--codex-ssh-helper
+  (expand-file-name "claudemacs-codex-ssh.py"
+                    (file-name-directory (or load-file-name buffer-file-name)))
+  "Local relay for Codex app-server proxy over SSH.")
+
+(defun claudemacs--windows-codex-args (target work-dir program switches)
+  "Build relay arguments for TARGET in WORK-DIR.
+PROGRAM and SWITCHES run on the client.  The relay supplies the socket
+and native Windows project path, including for resume and fork."
+  (let ((host (car target))
+        (home (plist-get (cdr target) :home))
+        (dir (file-remote-p work-dir 'localname)))
+    (unless (and (stringp host) (string-match-p "\\`[[:alnum:]_][-[:alnum:]_.]*\\'" host)
+                 (stringp home) (string-match-p "\\`[A-Za-z]:/" home)
+                 (stringp dir) (string-prefix-p "/" dir))
+      (user-error "Invalid Windows SSH target or Codex home"))
+    (let (args)
+      (while switches
+        (let ((arg (pop switches)))
+          (cond
+           ((equal arg "--remote")
+            (unless (equal (pop switches) "unix://")
+              (user-error "Conflicting Windows Codex endpoint")))
+           ((or (member arg '("--cd" "--no-daemon"))
+                (string-prefix-p "--remote=" arg)
+                (string-prefix-p "--cd=" arg)
+                (string-prefix-p "-C" arg))
+            (user-error "Windows TRAMP supplies the project and daemon endpoint"))
+           (t (push arg args)))))
+      (append (list claudemacs--codex-ssh-helper host home dir program)
+              (nreverse args)))))
+
 (defun claudemacs--ensure-codex-local-daemon (program use-shell-env)
   "Start PROGRAM's managed local server if it is not already running.
 The caller binds `process-environment' to the selected tool profile, so a
@@ -2356,6 +2407,9 @@ If INSTANCE-NUM is nil, the next available instance number is used.
 The tool configuration is looked up in `claudemacs-tool-registry'."
   (let* ((work-dir (expand-file-name work-dir))
          (tool-name (or tool claudemacs-default-tool))
+         (default-directory work-dir)
+         (windows-target (and (claudemacs--tool-kind-p tool-name 'codex)
+                              (claudemacs--windows-tramp-target tool-name)))
          (terminal-backend claudemacs-terminal-backend)
          (tool-config (claudemacs--get-tool-config tool-name))
          ;; Validate the tool's environment before a session buffer exists, so
@@ -2363,7 +2417,6 @@ The tool configuration is looked up in `claudemacs-tool-registry'."
          (tool-env (claudemacs--effective-tool-env tool-name))
          (instance (or instance-num
                        (claudemacs--get-next-instance-number tool-name work-dir)))
-         (default-directory work-dir)
          ;; Generate UUID and validate explicit identity arguments before
          ;; allocating the session buffer.  Invalid launch IDs must fail
          ;; without leaving an empty live-session buffer behind.
@@ -2395,12 +2448,13 @@ The tool configuration is looked up in `claudemacs-tool-registry'."
                         (buffer-local-value 'claudemacs--tool existing-buffer))))
          (buffer (get-buffer-create buffer-name))
          ;; Capture buffer-local and tool-specific values before switching buffers
-         (program (or (plist-get tool-config :program) claudemacs-program))
+         (tool-program (or (plist-get tool-config :program) claudemacs-program))
+         (program (if windows-target "python3" tool-program))
          (program-switches
           (append (claudemacs--get-tool-notification-switches tool-name)
                   claudemacs-program-switches
                   (plist-get tool-config :switches)))
-         (use-shell-env claudemacs-use-shell-env)
+         (use-shell-env (and (not windows-target) claudemacs-use-shell-env))
          (cursor-preview-directory nil)
          (process-environment
           (append tool-env claudemacs-process-environment process-environment)))
@@ -2419,19 +2473,23 @@ The tool configuration is looked up in `claudemacs-tool-registry'."
                  (process-adaptive-read-buffering nil)
                  (uuid-args (when session-uuid
                               (list "--session-id" session-uuid)))
-                 (cli-switches (claudemacs--codex-remote-switches
-                                tool-name
-                                (remove nil (append uuid-args args program-switches))
-                                work-dir))
+                 (raw-switches (remove nil (append uuid-args args program-switches)))
+                 (cli-switches (if windows-target raw-switches
+                                 (claudemacs--codex-remote-switches
+                                  tool-name raw-switches work-dir)))
                  (switches (if (and (claudemacs--tool-kind-p tool-name 'claude)
                                     (plist-get operations :setup-notifications))
                                (append (claudemacs--claude-notification-switches cli-switches)
                                        cli-switches)
                              cli-switches))
                  (start-program program)
-                 (start-switches switches))
-            (when (claudemacs--codex-local-daemon-requested-p
-                   tool-name switches)
+                 (start-switches (if windows-target
+                                     (claudemacs--windows-codex-args
+                                      windows-target work-dir tool-program switches)
+                                   switches)))
+            (when (and (not windows-target)
+                       (claudemacs--codex-local-daemon-requested-p
+                        tool-name switches))
               (claudemacs--ensure-codex-local-daemon program use-shell-env))
             (when (and claudemacs-notify-on-await
                        claudemacs-cursor-notify-with-preview
@@ -2450,9 +2508,13 @@ The tool configuration is looked up in `claudemacs-tool-registry'."
                           (mapconcat #'shell-quote-argument
                                      (cons program switches) " "))))
             (with-current-buffer buffer
-              (cd work-dir)
+              ;; Ghostel and Eat must spawn the relay locally.  Restore the TRAMP
+              ;; directory for relative file references after mode setup.
+              (cd (if windows-target (expand-file-name "~/") work-dir))
               (claudemacs--terminal-start
                buffer terminal-backend start-program start-switches)
+              (when windows-target
+                (setq default-directory (file-name-as-directory work-dir)))
 
               ;; Set session state after the backend establishes its major mode.
               (setq-local claudemacs--cwd work-dir)

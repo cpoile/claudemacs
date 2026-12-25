@@ -779,6 +779,43 @@ current connection and model.  Users who leave the registry and notification
 settings at their defaults retain the usual Codex launch behavior; this local
 server setup is opt-in.
 
+#### Windows Codex over SSH from a TRAMP project
+
+Use a dedicated SSH alias for TRAMP's MSYS2 shell and a regular alias for
+the daemon on the same machine. The regular alias needs key-based login,
+MSYS2 Bash as the Windows OpenSSH default shell, and `codex.exe` on PATH.
+Start the managed daemon under the chosen Windows account in a non-elevated
+terminal. For example, in PowerShell:
+
+```powershell
+$env:CODEX_HOME = 'C:/Users/me/.codex-work'
+codex app-server daemon start
+```
+
+Map the exact TRAMP prefix and tool key in the client Emacs:
+
+```elisp
+(setq claudemacs-codex-windows-tramp
+      '(("/ssh:files:" "windows-shell"
+         (codex :home "C:/Users/me/.codex-work"))))
+```
+
+From `/ssh:files:/d/src/project/`, launch Codex as usual. The local TUI
+uses a temporary private Unix socket. The included Python 3 helper forwards
+each connection over SSH to `codex.exe app-server proxy` on Windows.
+The client Emacs must find `python3` with `websockets>=15` installed.
+The helper represents Windows skill and icon paths as absolute client paths
+to work around [Codex #61085](https://github.com/openai/codex/issues/61085).
+It restores the original Windows path on skill selection or configuration
+and leaves prompt text alone. Run `python3 test/test_codex_ssh.py` to test
+the adapter without a live daemon.
+
+The helper passes the native project path and keeps the TRAMP
+directory in Emacs. Use `:model`, `:effort` and `:model-types` on a tool
+entry to reflect the profiles installed on Windows. Unmapped tools and
+directories keep their normal launch behavior. The built-in history browser
+still uses local storage. Use the Windows TUI's `/resume` for remote history.
+
 #### Basic Configuration
 
 ```elisp
