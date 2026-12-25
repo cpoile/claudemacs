@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 import runpy
+import tempfile
 import unittest
 
 relay = runpy.run_path(str(Path(__file__).resolve().parents[1] / "claudemacs-codex-ssh.py"))
@@ -60,6 +61,99 @@ class SkillTests(unittest.IsolatedAsyncioTestCase):
         for path in ("C:/missing", "/local/skill", None):
             self.assertFalse(paths.restore({"method": "skills/config/write",
                                             "params": {"path": path}}))
+
+
+class ImageTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.file = Path(self.tmp.name) / 'images.json'
+        self.feed = relay['ImageFeed'](self.tmp.name, 'C:/work')
+        self.requests = {}
+
+    def snapshot(self):
+        return json.loads(self.file.read_text())
+
+    async def message(self, message, upstream=False):
+        source, dest = Messages(), Messages()
+        await source.send(json.dumps(message, ensure_ascii=False))
+        await relay['forward'](source, dest, relay['SkillPaths'](), set(),
+                               upstream, self.feed, self.requests)
+        self.assertEqual(source.sent, dest.sent)
+
+    async def resume(self, thread, items):
+        await self.message({'id': 3, 'method': 'thread/resume',
+                            'params': {'threadId': thread}}, True)
+        await self.message({'id': 3, 'result': {'thread': {
+            'id': thread, 'turns': [{'items': items}]}}})
+
+    async def completed(self, item, thread='a'):
+        await self.message({'method': 'item/completed',
+                            'params': {'threadId': thread, 'item': item}})
+
+    async def test_live_and_resume(self):
+        await self.resume('a', [{'type': 'imageView', 'path': r'C:\work\test.PNG'}])
+        first = self.snapshot()
+        self.assertEqual(first['paths'], ['test.PNG'])
+        await self.completed({'type': 'imageView', 'path': 'hidden.png'}, 'other')
+        await self.completed({'type': 'agentMessage', 'text': 'only text'})
+        self.assertEqual(first, self.snapshot())
+        await self.completed({'type': 'agentMessage', 'text':
+                              '![jpg](other.jpg) then ![a](s.png) ![b](build/pic%201.png)'})
+        self.assertEqual(self.snapshot()['paths'], ['build/pic 1.png', 's.png', 'test.PNG'])
+        await self.completed({'type': 'imageGeneration', 'savedPath': 'C:/work/s.png'})
+        self.assertEqual(self.snapshot()['paths'], ['s.png', 'build/pic 1.png', 'test.PNG'])
+        await self.resume('b', [])
+        self.assertEqual(self.snapshot()['paths'], [])
+
+    async def test_paths(self):
+        await self.resume('a', [])
+        for bad in ('../a.png', '/etc/other.png', 'C:/worker/a.png', 'D:/work/a.png',
+                    'x:secret.png', '//host/share/a.png', 'https://example.org/a.png',
+                    'not.png.exe', 'foo\nb.png', 'bad\tname.png'):
+            await self.completed({'type': 'imageView', 'path': bad})
+        self.assertEqual(self.snapshot()['paths'], [])
+        await self.completed({'type': 'agentMessage', 'text':
+                              '![a](<a b.png>) ![b](file:///C:/work/a(2).png "v")'})
+        self.assertEqual(self.snapshot()['paths'], ['a(2).png', 'a b.png'])
+
+    async def test_paginated_and_late_results(self):
+        await self.resume('a', [])
+        first = self.snapshot()
+        for i in (1, 2, 3):
+            await self.message({'id': i, 'method': 'thread/items/list',
+                                'params': {'threadId': 'a', 'sortDirection': 'desc'}}, True)
+        def history(i, names):
+            return {'id': i, 'result': {'data': [
+                {'item': {'type': 'imageView', 'path': name}} for name in names]}}
+        await self.message(history(1, ['new.png', 'old.png']))
+        self.assertGreater(self.snapshot()['revision'], first['revision'])
+        await self.completed({'type': 'imageView', 'path': 'live.png'})
+        revision = self.snapshot()['revision']
+        await self.message(history(2, ['older.png']))
+        self.assertEqual(self.snapshot(), {'paths': ['live.png', 'new.png', 'old.png',
+                                                     'older.png'], 'revision': revision})
+        await self.resume('b', [])
+        await self.message(history(3, ['ignored.png']))
+        self.assertEqual(self.snapshot()['paths'], [])
+
+    async def test_failed_preview_does_not_disrupt_session(self):
+        await self.resume('a', [])
+        self.tmp.cleanup()
+        await self.completed({'type': 'imageView', 'path': 'abc.png'})
+        await self.completed({'type': 'agentMessage', 'text': None})
+
+    async def test_turns_page_bounded_and_scoped(self):
+        await self.message({'method': 'thread/start', 'id': 5}, True)
+        await self.message({'id': 5, 'result': {'thread': {'id': 'a'}}})
+        await self.message({'method': 'thread/turns/list', 'id': 6,
+                            'params': {'threadId': 'a', 'sortDirection': 'desc'}}, True)
+        rows = [{'items': [{'type': 'imageView', 'path': f'{n}.png'}]} for n in range(90)]
+        await self.message({'id': 6, 'result': {'data': rows}})
+        self.assertEqual(self.snapshot()['paths'], [f'{n}.png' for n in range(64)])
+        await self.completed({'type': 'agentMessage', 'text': '![new](new.png)'})
+        self.assertEqual(self.snapshot()['paths'][0], 'new.png')
+        self.assertEqual(len(self.snapshot()['paths']), 64)
 
 
 if __name__ == "__main__":

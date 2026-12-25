@@ -198,6 +198,8 @@
   "AI pair programming with Claude Code."
   :group 'tools)
 
+(require 'claudemacs-images)
+
 (defcustom claudemacs-program "claude"
   "The name or path of the claude-code program."
   :type 'string
@@ -2457,6 +2459,7 @@ The tool configuration is looked up in `claudemacs-tool-registry'."
                   claudemacs-program-switches
                   (plist-get tool-config :switches)))
          (use-shell-env (and (not windows-target) claudemacs-use-shell-env))
+         (image-directory nil)
          (cursor-preview-directory nil)
          (process-environment
           (append tool-env claudemacs-process-environment process-environment)))
@@ -2493,6 +2496,9 @@ The tool configuration is looked up in `claudemacs-tool-registry'."
                        (claudemacs--codex-local-daemon-requested-p
                         tool-name switches))
               (claudemacs--ensure-codex-local-daemon program use-shell-env))
+            (when (and windows-target claudemacs-codex-image-previews (display-graphic-p))
+              (setq image-directory (make-temp-file "claudemacs-images-" t))
+              (setenv "CLAUDEMACS_CODEX_IMAGES" image-directory))
             (when (and claudemacs-notify-on-await
                        claudemacs-cursor-notify-with-preview
                        (claudemacs--tool-kind-p tool-name 'cursor)
@@ -2528,6 +2534,8 @@ The tool configuration is looked up in `claudemacs-tool-registry'."
                           claudemacs--claude-stop-notified nil)
               (when cursor-preview-directory
                 (claudemacs--cursor-start-previews cursor-preview-directory))
+              (when image-directory
+                (claudemacs--images-start image-directory))
               ;; A reused buffer can still hold the identity of an older
               ;; process.  Reset it before establishing this process's
               ;; identity; ordinary library reloads never call this path and
@@ -2546,6 +2554,7 @@ The tool configuration is looked up in `claudemacs-tool-registry'."
               (select-window window))
             buffer))
       (error
+       (when image-directory (ignore-errors (delete-directory image-directory t)))
        (when (buffer-live-p buffer)
          (kill-buffer buffer))
        (when (and cursor-preview-directory
@@ -3434,6 +3443,7 @@ Returns a list of parsed transient suffix objects."
     ("k" "Kill Session..." claudemacs-kill-specific-session)
     ("b" "Branch Current Session" claudemacs-branch-session)
     ("l" "List Live Sessions" claudemacs-session-list)
+    ("I" "Codex Images" claudemacs-images)
     ("t" "Toggle Buffer" claudemacs-toggle-buffer)]
    ["Actions (Use C-u to send to all sessions)"
     ("e" "Fix Error at Point" claudemacs-fix-error-at-point)

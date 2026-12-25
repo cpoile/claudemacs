@@ -23,6 +23,7 @@ test: test-unit
 # Unit tests - fast, no external dependencies
 test-unit:
 	@echo "Running unit tests..."
+	$(EMACS) -Q --batch -L . -l test/claudemacs-images-test.el -f ert-run-tests-batch-and-exit
 	$(EMACS) -batch -l $(TEST_FILE) -f ert-run-tests-batch-and-exit "^claudemacs-test-.*" || exit 1
 	$(EMACS) -batch -l $(ACTIONS_TEST_FILE) --eval "(ert-run-tests-batch-and-exit '(tag :unit))" || exit 1
 	$(EMACS) -batch -l $(PROJECTILE_INTEGRATION_TEST_FILE) --eval "(ert-run-tests-batch-and-exit '(tag :integration))" || exit 1

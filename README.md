@@ -816,6 +816,19 @@ entry to reflect the profiles installed on Windows. Unmapped tools and
 directories keep their normal launch behavior. The built-in history browser
 still uses local storage. Use the Windows TUI's `/resume` for remote history.
 
+In graphical Emacs, the Windows relay opens a side window for project PNGs
+from image tools and Markdown images in Codex replies. The terminal keeps
+focus. Click **[Images]** in the terminal mode line or use
+`M-x claudemacs-images` to reopen it. From the Claudemacs menu, press
+`I` (uppercase). In the preview, `n` and `p` browse, `RET` toggles actual
+size, `g` rereads the file and `q` closes the window.
+
+Each session remembers up to 64 paths from the loaded conversation, including
+history pages as they arrive. Previews read the current file through TRAMP,
+so an overwritten or deleted image may differ from the original. Only PNGs
+inside the project up to 8 MiB and 24 megapixels are displayed. Set
+`(setq claudemacs-codex-image-previews nil)` before launching to disable this.
+
 #### Basic Configuration
 
 ```elisp

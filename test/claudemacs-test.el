@@ -1687,7 +1687,9 @@ The file is automatically cleaned up after BODY executes."
         (claudemacs-use-shell-env t)
         (claudemacs-switch-to-buffer-on-create nil)
         (dir "/ssh:files:/d/My project's $dir/")
-        launch)
+        (prior (getenv "CLAUDEMACS_CODEX_IMAGES"))
+        (claudemacs-codex-image-previews t)
+        launch images)
     (should (equal "local" (plist-get (claudemacs--get-tool-config 'codex) :model)))
     (let ((default-directory "/ssh:other:/d/foo/"))
       (should-not (claudemacs--windows-tramp-target 'codex)))
@@ -1695,6 +1697,7 @@ The file is automatically cleaned up after BODY executes."
       (should (equal "remote" (plist-get (claudemacs--get-tool-config 'codex) :model)))
       (should-not (claudemacs--windows-tramp-target 'claude)))
     (cl-letf (((symbol-function 'executable-find) (lambda (&rest _) "/usr/bin/ssh"))
+              ((symbol-function 'display-graphic-p) (lambda (&rest _) t))
               ((symbol-function 'claudemacs--get-buffer-name-for-instance)
                (lambda (&rest _) (generate-new-buffer-name " *windows-tramp-test*")))
               ((symbol-function 'claudemacs--ensure-codex-local-daemon)
@@ -1706,7 +1709,8 @@ The file is automatically cleaned up after BODY executes."
               ((symbol-function 'claudemacs--terminal-start)
                (lambda (_buffer _backend program switches)
                  (should-not (file-remote-p default-directory))
-                 (setq launch (cons program switches)))))
+                 (setq images (getenv "CLAUDEMACS_CODEX_IMAGES")
+                       launch (cons program switches)))))
       (let ((buf (claudemacs--start dir 'codex 1 "resume" "session-123")))
         (unwind-protect
             (progn
@@ -1715,9 +1719,13 @@ The file is automatically cleaned up after BODY executes."
                                    "terminal" "C:/Users/A/.codex-work"
                                    "/d/My project's $dir/" "codex"
                                    "resume" "session-123")))
+              (should (file-directory-p images))
+              (should (equal images (buffer-local-value 'claudemacs--images-dir buf)))
+              (should (equal prior (getenv "CLAUDEMACS_CODEX_IMAGES")))
               (should (equal dir (buffer-local-value 'default-directory buf)))
               (should (equal dir (buffer-local-value 'claudemacs--cwd buf))))
-          (kill-buffer buf))))))
+          (kill-buffer buf)))
+      (should-not (file-exists-p images)))))
 
 (ert-deftest claudemacs-test-windows-tramp-quoting-and-endpoints ()
   "Keep arguments literal and never fall back to a local endpoint."
